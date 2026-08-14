@@ -1,4 +1,4 @@
 [submodule "lvgl"]
 	path = lvgl
-	url = https://github.com/gdyuldin/lvgl.git
+	url = https://github.com/bg7nzl/lvgl.git
 	branch = neon_draw

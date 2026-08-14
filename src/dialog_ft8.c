@@ -17,6 +17,7 @@
 #include "params/params.h"
 #include "cfg/digital_modes.h"
 #include "radio.h"
+#include "tx_info.h"
 #include "audio.h"
 #include "dsp.h"
 #include "keyboard.h"
@@ -64,6 +65,8 @@
 #define UNKNOWN_SNR     99
 
 #define MAX_PWR         10.0f
+#define FT8_SWR_PROTECT       2.5f
+#define FT8_SWR_PROTECT_MIN_W 1.0f
 
 #define FT8_WIDTH_HZ    50
 #define FT4_WIDTH_HZ    83
@@ -1229,10 +1232,36 @@ static bool get_time_slot(struct timespec now, float *sec_since_start) {
  * (see cq_make_message()). */
 
 /* TX waveform synthesis + per-block ALC gain correction live in
- * ft8/tx_worker.c. The dialog only owns the per-session abort flag. */
+ * ft8/tx_worker.c. The dialog owns the per-session abort flag and
+ * SWR trip (yellow/red boundary > 2.5, only after forward power is high enough
+ * for the coupler reading to be meaningful). */
+static void tx_protect_disable(float vswr) {
+    if (state == TX_PROCESS) {
+        state = RX_PROCESS;
+    }
+    if (tx_enabled) {
+        subject_set_int(tx_enabled, false);
+    }
+    msg_schedule_text_fmt("TX off: SWR %.1f", vswr);
+    ft8_remote_set_status("TX off: high SWR");
+}
+
 static bool tx_should_abort_cb(void *ctx) {
-    (void)ctx;
-    return state != TX_PROCESS;
+    static uint8_t msg_id = 0;
+    float pwr  = 0.0f;
+    float vswr = 0.0f;
+
+    LV_UNUSED(ctx);
+    if (state != TX_PROCESS) {
+        return true;
+    }
+    if (tx_info_refresh(&msg_id, NULL, &pwr, &vswr) &&
+        (pwr >= FT8_SWR_PROTECT_MIN_W) &&
+        (vswr > FT8_SWR_PROTECT)) {
+        tx_protect_disable(vswr);
+        return true;
+    }
+    return false;
 }
 
 /**
